@@ -10,7 +10,7 @@ RUN pnpm build
 FROM builder AS tester
 CMD ["pnpm", "exec", "vitest", "run"]
 
-FROM nginx:1.31-alpine AS runner
+FROM nginx:1.31.9-alpine AS runner
 COPY --from=builder /frontend/dist /usr/share/nginx/html
 COPY docker/entrypoint.sh /usr/local/bin/frontend-entrypoint
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
