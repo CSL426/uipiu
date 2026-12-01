@@ -198,14 +198,36 @@ def _resolve_guest_phone(value: str) -> str:
     raise ValueError("手機格式錯誤，請輸入 09 開頭的 10 碼手機。")
 
 
+def _combine_edge_price(combine: dict | None, product_id: int) -> int:
+    if combine is None:
+        return 0
+    edge_list = combine.get("edge_list") or {}
+    edges = edge_list.values() if isinstance(edge_list, dict) else edge_list
+    for edge in edges:
+        if not isinstance(edge, list) or len(edge) < 3:
+            continue
+        edge_product_type = int(edge[4] or 0) if len(edge) > 4 else 0
+        if int(edge[0] or 0) == product_id and edge_product_type in (0, 1):
+            return int(edge[2] or 0)
+    return 0
+
+
 def _resolve_product_price(prod: dict, combine_rows: dict[str, dict]) -> int:
+    product_id = int(prod["product_id"])
+    combine_list = prod.get("combine_list", []) or []
+    # 送單固定用第一個價格組合（builder 的 combine_list[0]），Nidin 也照那組驗總金額；
+    # 那組替商品設了區域價（例：大茗「北區」比底價貴 5 元）就要用它，否則會被拒「總付款金額不正確」
+    if combine_list:
+        submitted_price = _combine_edge_price(combine_rows.get(str(combine_list[0])), product_id)
+        if submitted_price > 0:
+            return submitted_price
+
     direct_price = int(prod.get("price") or 0)
     if direct_price > 0:
         return direct_price
 
-    product_id = int(prod["product_id"])
     candidate_prices: list[int] = []
-    for combine_id in prod.get("combine_list", []) or []:
+    for combine_id in combine_list:
         combine = combine_rows.get(str(combine_id))
         if combine is None:
             continue

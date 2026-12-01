@@ -109,6 +109,21 @@ def _request_hash(session_id: str, payload: "SubmitOrderRequest") -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _platform_reason(response: httpx.Response) -> str:
+    """只取平台錯誤 JSON 裡給人看的訊息欄位，不整段轉出回應內容。"""
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    for key in ("message", "description", "error_msg", "msg"):
+        value = body.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:100]
+    return ""
+
+
 def _not_sent_message(exc: BaseException, label: str) -> tuple[int, str]:
     if isinstance(exc, (NidinApiError, OcardApiError)):
         return 409, f"{label} 拒絕了這筆：{exc}"
@@ -117,7 +132,9 @@ def _not_sent_message(exc: BaseException, label: str) -> tuple[int, str]:
     if isinstance(exc, HTTPException):
         return exc.status_code, str(exc.detail)
     if isinstance(exc, httpx.HTTPStatusError):
-        return 502, f"{label} 回傳錯誤（HTTP {exc.response.status_code}），這筆沒有送出。"
+        reason = _platform_reason(exc.response)
+        suffix = f"：{reason}" if reason else ""
+        return 502, f"{label} 回傳錯誤（HTTP {exc.response.status_code}{suffix}），這筆沒有送出。"
     if isinstance(exc, httpx.HTTPError):
         return 503, f"連不上 {label}，這筆還沒有送出。"
     if isinstance(exc, ValueError):

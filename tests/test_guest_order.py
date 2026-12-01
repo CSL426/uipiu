@@ -234,6 +234,35 @@ def test_normalize_menu_from_api_uses_combine_price_when_product_price_is_zero()
     assert menu.items[0].price == 40
 
 
+def test_normalize_menu_from_api_prefers_submitted_combine_regional_price():
+    """Nidin 用送單的那個價格組合驗總金額；底價 35、北區組合 40 時要算 40。"""
+    payload = {
+        "product_list_json": {
+            "schema": {"product_id": 0, "name": 1, "price": 2, "type": 3, "is_enable": 4,
+                       "is_visible": 5, "adjust_list": 6, "combine_list": 7},
+            "data": {"drink_1": [1001, "青茶", 35, 1, True, True, [], [9001, 9002]],
+                     "drink_2": [1002, "可可", 85, 1, True, True, [], [9003]]},
+        },
+        "adjust_list_json": {"schema": {"product_id": 0, "name": 1, "min_limit": 2, "max_limit": 3},
+                             "data": {}},
+        "option_list_json": {"schema": {"product_id": 0, "name": 1, "price": 2, "adjust_id": 3},
+                             "data": {}},
+        "combine_list_json": {
+            "schema": {"combine_id": 0, "name": 1, "price": 2, "price_type": 3, "is_common": 4,
+                       "edge_list": 5, "common_list": 6},
+            "data": {
+                "9001": [9001, "北區冰", None, 3, False, {"1001": [1001, 1, 40, 3, 1]}, []],
+                "9002": [9002, "北區熱", None, 3, False, {"1001": [1001, 1, 45, 3, 1]}, []],
+                "9003": [9003, "一般", None, 3, False, {"1002": [1002, 1, None, 3, 1]}, []],
+            },
+        },
+    }
+
+    prices = {item.name: item.price for item in normalize_menu_from_api(payload, "19092").items}
+
+    assert prices == {"青茶": 40, "可可": 85}
+
+
 @pytest.mark.anyio
 async def test_order_guest_once_calls_nidin_sequence():
     seen: list[tuple[str, dict | None]] = []
@@ -354,3 +383,23 @@ async def test_register_guest_sends_a_phone_only_when_the_orderer_gave_one(given
 
     assert registration["account"] == "guest-account"
     assert seen.get("phone") == expected
+
+
+def test_not_sent_message_includes_platform_reason():
+    import httpx
+
+    from app.routers.live_orders import _not_sent_message
+
+    request = httpx.Request("POST", "https://nidin.example/order")
+    with_reason = httpx.HTTPStatusError(
+        "bad", request=request,
+        response=httpx.Response(400, json={"status": 400, "message": "總付款金額不正確!"}, request=request),
+    )
+    no_json = httpx.HTTPStatusError(
+        "bad", request=request, response=httpx.Response(400, text="<html>", request=request)
+    )
+
+    assert _not_sent_message(with_reason, "Nidin") == (
+        502, "Nidin 回傳錯誤（HTTP 400：總付款金額不正確!），這筆沒有送出。"
+    )
+    assert _not_sent_message(no_json, "Nidin") == (502, "Nidin 回傳錯誤（HTTP 400），這筆沒有送出。")
