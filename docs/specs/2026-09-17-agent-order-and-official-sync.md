@@ -59,7 +59,7 @@
      - 徹底解決大型菜單（如 50嵐 195 品項、黑沃咖啡 597 品項）高達 214KB flat prompt 引發的 `OSError: [Errno 7] Argument list too long` 系統限制。
 * **推理引擎 (Engine)**：
   - 本機免 Key 模式：呼叫本機安裝之 Google Antigravity CLI (`agy -p`)，直連頂級 Gemini 模型。
-  - 生產環境模式：支援透過 `GEMINI_API_KEY` 呼叫官方 `google.genai` SDK。
+  - 生產環境模式：透過 `LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL` 呼叫 OpenAI 相容的 `/chat/completions` 端點；沒設時退回用 `GEMINI_API_KEY` 呼叫官方 `google.genai` SDK。
 
 ### 2.3 核心手搖維度智慧強制選取與豁免機制 (Smart Mandatory Enforcement)
 * **痛點**：Nidin 上部分店家（如大茗本位製茶堂）後台未將甜度、冰塊設為必填（`min_limit = 0`，介面標示「可不選」）。若使用者或同事忘記指定，送出至店家往往會被做成全糖正常冰，造成客訴與悲劇。

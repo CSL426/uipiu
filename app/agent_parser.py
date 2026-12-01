@@ -8,6 +8,7 @@ import shutil
 import signal
 from typing import Literal
 
+import httpx
 from pydantic import BaseModel, Field
 
 from app.models import NormalizedMenu
@@ -147,6 +148,10 @@ def build_order_prompt(user_text: str, menu: NormalizedMenu) -> str:
 """
 
 
+# 跟換端點前同一個模型；auto/ 讓閘道在某個供應商被關掉時自動改走別家
+DEFAULT_LLM_MODEL = "auto/gemini-2.5-flash"
+
+
 def _clean_json_markdown(text: str) -> str:
     cleaned = text.strip()
     if cleaned.startswith("```"):
@@ -223,17 +228,22 @@ class AgentParser:
         )
 
     async def _run_llm(self, prompt: str) -> str:
-        # Check if agy is available
         agy_path = shutil.which("agy")
         if self.use_agy and agy_path:
             return await self._run_agy(agy_path, prompt)
 
-        # Fallback to google-genai if GEMINI_API_KEY is present
-        api_key = os.getenv("GEMINI_API_KEY")
-        if api_key:
-            return await self._run_genai_sdk(api_key, prompt)
+        base_url = os.getenv("LLM_BASE_URL")
+        api_key = os.getenv("LLM_API_KEY")
+        if base_url and api_key:
+            return await self._run_openai_compatible(base_url, api_key, prompt)
 
-        raise RuntimeError("No LLM backend available. Neither `agy` in PATH nor GEMINI_API_KEY is set.")
+        gemini_key = os.getenv("GEMINI_API_KEY")
+        if gemini_key:
+            return await self._run_genai_sdk(gemini_key, prompt)
+
+        raise RuntimeError(
+            "No LLM backend available. Set LLM_BASE_URL/LLM_API_KEY or GEMINI_API_KEY, or put `agy` in PATH."
+        )
 
     async def _run_agy(self, agy_path: str, prompt: str) -> str:
         proc = await asyncio.create_subprocess_exec(
@@ -258,6 +268,19 @@ class AgentParser:
         if proc.returncode != 0:
             raise RuntimeError(f"agy exited with code {proc.returncode}")
         return stdout.decode(errors="replace").strip()
+
+    async def _run_openai_compatible(self, base_url: str, api_key: str, prompt: str) -> str:
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            response = await client.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={
+                    "model": os.getenv("LLM_MODEL") or DEFAULT_LLM_MODEL,
+                    "messages": [{"role": "user", "content": prompt}],
+                },
+            )
+            response.raise_for_status()
+            return response.json()["choices"][0]["message"]["content"] or ""
 
     async def _run_genai_sdk(self, api_key: str, prompt: str) -> str:
         from google import genai

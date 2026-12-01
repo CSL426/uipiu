@@ -14,7 +14,7 @@
    - 支援台灣手搖飲日常黑話（例如「微微」= 微糖微冰、「+2 珍奶去冰」）。
    - 每次開團時自動注入當前店家的真實菜單與規格約束，精準匹配品項 ID 與甜度冰量配料 ID。
    - 缺少必填規格時主動親切追問，不盲目送單，告別手寫正規表達式地獄。
-   - 支援本機免 Key 模式（調用 Google Antigravity CLI `agy`）或生產環境 `google-genai` SDK。
+   - 支援本機免 Key 模式（調用 Google Antigravity CLI `agy`）或生產環境的 OpenAI 相容端點（`LLM_BASE_URL`），也可改用 `google-genai` SDK（`GEMINI_API_KEY`）。
 
 2. **📥 你訂官方訂單匯入 (Official Sync)**
    - 團長可在系統後台綁定你訂 `MC-API-Token`。
@@ -77,7 +77,7 @@
 ### 方式一：Docker Compose（推薦）
 
 ```bash
-# 首次部署：複製設定，填入自己的 GEMINI_API_KEY
+# 首次部署：複製設定，填入 LLM_BASE_URL 與 LLM_API_KEY（OpenAI 相容端點）
 cp .env.example .env
 
 # 依序建置，完成後再啟動服務

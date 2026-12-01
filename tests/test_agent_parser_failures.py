@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import signal
 import sys
@@ -6,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from app.agent_parser import AgentParser
@@ -29,6 +31,8 @@ def assert_safe_reply(result):
 
 @pytest.mark.asyncio
 async def test_no_backend_is_safe_reply(menu, monkeypatch):
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     parser = AgentParser(enable_fast_graph=False)
     with patch("app.agent_parser.shutil.which", return_value=None):
@@ -145,6 +149,55 @@ async def test_agy_timeout_and_cancel_reap_process_group(
 
 
 @pytest.mark.asyncio
+async def test_openai_compatible_request(monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "some/model")
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers["Authorization"]
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "response"}}]})
+
+    real_client = httpx.AsyncClient
+    with patch(
+        "app.agent_parser.httpx.AsyncClient",
+        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
+    ):
+        result = await AgentParser()._run_openai_compatible(
+            "https://llm.example/v1/", "fake-key", "prompt"
+        )
+    assert result == "response"
+    assert seen["url"] == "https://llm.example/v1/chat/completions"
+    assert seen["auth"] == "Bearer fake-key"
+    assert seen["body"] == {
+        "model": "some/model",
+        "messages": [{"role": "user", "content": "prompt"}],
+    }
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_http_error_is_safe_reply(menu, monkeypatch, caplog):
+    monkeypatch.setenv("LLM_BASE_URL", "https://llm.example/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sensitive-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text="sensitive upstream body")
+
+    real_client = httpx.AsyncClient
+    with (
+        patch("app.agent_parser.shutil.which", return_value=None),
+        patch(
+            "app.agent_parser.httpx.AsyncClient",
+            lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
+        ),
+    ):
+        result = await AgentParser(enable_fast_graph=False).parse("推薦飲料", menu)
+    assert_safe_reply(result)
+    assert "sensitive" not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_sdk_uses_async_transport_timeout_and_closes(monkeypatch):
     monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "1.25")
     parser = AgentParser()
@@ -205,10 +258,27 @@ async def test_agy_provider_error_discards_stderr(menu, caplog):
 
 @pytest.mark.asyncio
 async def test_fast_graph_still_works_without_backend(menu, monkeypatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
     parser = AgentParser()
     with patch.object(parser, "_run_llm", AsyncMock()) as backend:
         result = await parser.parse("小明要一杯中杯阿薩姆紅茶 半糖正常冰", menu)
     assert result.action == "add_to_cart"
     assert len(result.items) == 1
     backend.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_endpoint_takes_priority_over_gemini(monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://llm.example/v1")
+    monkeypatch.setenv("LLM_API_KEY", "endpoint-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-key")
+    parser = AgentParser()
+    with (
+        patch("app.agent_parser.shutil.which", return_value=None),
+        patch.object(parser, "_run_openai_compatible", AsyncMock(return_value="a")) as endpoint,
+        patch.object(parser, "_run_genai_sdk", AsyncMock(return_value="b")) as gemini,
+    ):
+        assert await parser._run_llm("prompt") == "a"
+    endpoint.assert_awaited_once()
+    gemini.assert_not_awaited()
