@@ -14,6 +14,7 @@ from app.auth import AuthUser, require_user
 from app.deps_shared import initialize_legacy_ownership
 from app.models import NidinGroupBuy, NidinGroupBuyImport, OpenedNidinGroupBuy
 from app.nidin.client import DELIVERY_TYPE_DELIVERY, NidinApiError
+from app.nidin.normalizer import delivery_minimum_for_distance
 from app.routers.cart_sessions import create_session_from_group_buy_url
 from app.routers.leader_auth import call_with_nidin_relogin, fetch_official_info
 from app.store_search import SortBy
@@ -157,39 +158,45 @@ async def search_stores(user: AuthUser, keyword: str, sort: SortBy) -> StoreSear
     )
 
 
-async def _apply_leader_delivery(user: AuthUser, store_id: str, order_id: str) -> tuple[str, str]:
-    """把剛開的團改成外送到主揪在 Nidin 的預設地址。做不到就沿用店家預設，並說明原因；不讓開團失敗。"""
+async def _apply_leader_delivery(
+    user: AuthUser, store_id: str, order_id: str
+) -> tuple[str, str, int | None]:
+    """把剛開的團改成外送到主揪在 Nidin 的預設地址。做不到就沿用店家預設，並說明原因；不讓開團失敗。
+
+    回傳取餐方式、說明，以及依外送距離算出的門檻（店家沒有距離分級或沒改成外送時是 None）。
+    """
     client = dependencies.get_nidin_client()
     fallback = "請到 Nidin 團長頁確認取餐方式與外送地址。"
     try:
         store_info = await client.fetch_store_info(store_id)
         if DELIVERY_TYPE_DELIVERY not in {d.get("delivery_type") for d in store_info.get("delivery_info") or []}:
-            return "store_default", "這家店不提供外送，維持店家預設的取餐方式。"
+            return "store_default", "這家店不提供外送，維持店家預設的取餐方式。", None
 
-        async def apply(token: str, user_id: str) -> tuple[str, str]:
+        async def apply(token: str, user_id: str) -> tuple[str, str, int | None]:
             address = store_search.default_delivery_address(
                 await client.list_delivery_addresses(token=token, user_id=user_id)
             )
             if address is None:
-                return "store_default", f"你在 Nidin 沒有設定外送地址，維持店家預設。{fallback}"
+                return "store_default", f"你在 Nidin 沒有設定外送地址，維持店家預設。{fallback}", None
             route = await client.lookup_delivery_distance(
                 token=token, user_id=user_id, store_info=store_info, address=address
             )
             if route is None:
                 # 路線距離要用瀏覽器裡的 Google 算，本站算不了；不亂填，留給主揪在 Nidin 選一次地址
-                return "store_default", f"Nidin 還沒有這家店到你常用地址的外送距離，維持店家預設。{fallback}"
+                return "store_default", f"Nidin 還沒有這家店到你常用地址的外送距離，維持店家預設。{fallback}", None
             distance, duration = route
             await client.set_group_delivery(
                 token=token, user_id=user_id, order_id=order_id,
                 store_info=store_info, address=address, distance=distance, duration=duration,
             )
             name = address.get("loc_name") or address.get("address_short") or address.get("address")
-            return "delivery", f"已設成外送到「{name}」（路線約 {distance / 1000:.1f} 公里）。"
+            minimum = delivery_minimum_for_distance(store_info.get("delivery_info") or [], distance)
+            return "delivery", f"已設成外送到「{name}」（路線約 {distance / 1000:.1f} 公里）。", minimum
 
         result, _ = await call_with_nidin_relogin(user, apply)
     except (HTTPException, NidinApiError, httpx.HTTPError) as exc:
         detail = exc.detail if isinstance(exc, HTTPException) else str(exc) or "連不上 Nidin"
-        return "store_default", f"設定外送時出錯（{detail}），維持店家預設。{fallback}"
+        return "store_default", f"設定外送時出錯（{detail}），維持店家預設。{fallback}", None
     return result
 
 
@@ -204,7 +211,7 @@ async def open_group_at_store(user: AuthUser, store_id: str) -> OpenedNidinGroup
         )
     except (NidinApiError, httpx.HTTPError) as exc:
         raise _nidin_error(exc) from exc
-    pickup, pickup_note = await _apply_leader_delivery(user, store_id, str(created["order_id"]))
+    pickup, pickup_note, distance_minimum = await _apply_leader_delivery(user, store_id, str(created["order_id"]))
     group_buy_url = f"https://order.nidin.shop/gb/menu/{store_id}/{created['sharing_code']}"
     try:
         summary = await create_session_from_group_buy_url(group_buy_url, "", user.id)
@@ -215,6 +222,8 @@ async def open_group_at_store(user: AuthUser, store_id: str) -> OpenedNidinGroup
         ) from exc
     store = dependencies.get_cart_store()
     store.link_nidin_order(summary.session_id, str(created["order_id"]))
+    if distance_minimum is not None:
+        store.set_delivery_minimum(summary.session_id, distance_minimum)
     return OpenedNidinGroupBuy(session=store.get_session(summary.session_id), pickup=pickup, pickup_note=pickup_note)
 
 

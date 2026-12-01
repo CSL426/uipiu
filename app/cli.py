@@ -20,6 +20,7 @@ from app.agent_tools import ToolError
 from app.api_keys import ApiKeyPrincipal
 from app.deps_shared import initialize_legacy_ownership
 from app.nidin.client import DELIVERY_TYPE_DELIVERY, DELIVERY_TYPE_PICKUP, NidinApiError
+from app.nidin.normalizer import delivery_minimum_for_distance
 from app.ocard import OcardApiError, target_from_session
 from app.platforms import platform_for_session
 from app.routers.leader_auth import call_with_nidin_relogin
@@ -44,11 +45,20 @@ async def _nidin_pickup(session: Any, principal: ApiKeyPrincipal) -> dict[str, A
         user, lambda token, user_id: client.fetch_order_basic(token=token, user_id=user_id, order_id=order_id)
     )
     kind = basic.get("delivery_type")
-    return {
+    distance = basic.get("delivery_distance")
+    result = {
         "pickup": {DELIVERY_TYPE_DELIVERY: "delivery", DELIVERY_TYPE_PICKUP: "pickup"}.get(kind, f"type-{kind}"),
         "has_delivery_address": bool(basic.get("delivery_address")),
-        "distance_m": basic.get("delivery_distance"),
+        "distance_m": distance,
     }
+    if kind == DELIVERY_TYPE_DELIVERY and distance:
+        # 照距離分級的店，基本門檻會低估；用這團的距離重算並寫回本站，頁面上的「還差多少」才會對
+        store_info = await client.fetch_store_info(session.store_id)
+        minimum = delivery_minimum_for_distance(store_info.get("delivery_info") or [], distance)
+        if minimum is not None:
+            store.set_delivery_minimum(session.session_id, minimum)
+            result["delivery_minimum"] = minimum
+    return result
 
 
 async def _ocard_pickup(session: Any) -> dict[str, Any]:

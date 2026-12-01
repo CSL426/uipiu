@@ -403,3 +403,31 @@ def test_not_sent_message_includes_platform_reason():
         502, "Nidin 回傳錯誤（HTTP 400：總付款金額不正確!），這筆沒有送出。"
     )
     assert _not_sent_message(no_json, "Nidin") == (502, "Nidin 回傳錯誤（HTTP 400），這筆沒有送出。")
+
+
+# 得正內湖江南計劃的實際門檻表（只取外送列），Nidin 對 2957 公尺的團顯示門檻 600
+TIERED_DELIVERY_INFO = [
+    {"delivery_type": 1, "order_min_price": 0, "order_min_distance_m": 0},
+    *({"delivery_type": 3, "order_min_price": price, "order_min_distance_m": dist} for price, dist in [
+        (400, 0), (400, 1999), (500, 2499), (600, 2999), (800, 3499), (1000, 3999),
+        (1500, 4999), (2000, 5999), (2500, 6999), (3000, 7999), (4000, 9999), (5000, 10000),
+    ]),
+]
+
+
+@pytest.mark.parametrize(
+    ("distance_m", "expected"),
+    [(2957, 600), (1500, 400), (1999, 400), (2050, 500), (3050, 800), (11000, 5000)],
+)
+def test_delivery_minimum_follows_nidin_distance_tiers(distance_m, expected):
+    from app.nidin.normalizer import delivery_minimum_for_distance
+
+    assert delivery_minimum_for_distance(TIERED_DELIVERY_INFO, distance_m) == expected
+
+
+def test_delivery_minimum_without_tiers_is_left_to_the_store_default():
+    from app.nidin.normalizer import delivery_minimum_for_distance
+
+    single = [{"delivery_type": 3, "order_min_price": 300, "order_min_distance_m": 0}]
+    assert delivery_minimum_for_distance(single, 2957) is None
+    assert delivery_minimum_for_distance(TIERED_DELIVERY_INFO, None) is None

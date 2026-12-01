@@ -177,6 +177,30 @@ def _normalize_store_delivery_summary(payload: dict, store_id: str) -> StoreDeli
     )
 
 
+def delivery_minimum_for_distance(delivery_info: list[dict], distance_m: float | None) -> int | None:
+    """照 Nidin 網頁（deliveryRank）的算法，用這團的外送距離挑出外送門檻。
+
+    店家可以把門檻照距離分級：外送列照起始距離排好，每一級的門檻取「下一列」的價錢；
+    距離先捨去到 100 公尺，再從最遠的一級往回找第一個起始距離小於它的級別。
+    沒有分級（只有一列）或算不出來時回 None，讓呼叫端沿用店家的基本門檻。
+    """
+    rows = sorted(
+        (entry for entry in delivery_info or [] if entry.get("delivery_type") == 3),
+        key=lambda entry: int(entry.get("order_min_distance_m") or 0),
+    )
+    if len(rows) < 2 or distance_m is None:
+        return None
+    ranks = [
+        (int(rows[i].get("order_min_distance_m") or 0), int(rows[i + 1].get("order_min_price") or 0))
+        for i in range(len(rows) - 1)
+    ]
+    rounded = int(distance_m) // 100 * 100
+    for start, price in reversed(ranks):
+        if start < rounded:
+            return price
+    return ranks[0][1]
+
+
 def _resolve_guest_phone(value: str) -> str:
     """正規化點單人自填的手機；沒填回空字串。
 

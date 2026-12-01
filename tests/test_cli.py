@@ -78,12 +78,21 @@ def test_status_reads_the_nidin_pickup_from_the_head_order(authenticated_manager
     patches = [
         patch.object(NidinClient, "fetch_group_buy_brief", new=AsyncMock(return_value={"group_buying_status": 10})),
         patch.object(NidinClient, "fetch_order_basic", new=AsyncMock(
-            return_value={"delivery_type": 3, "delivery_address": "某路1號", "delivery_distance": 5049},
+            return_value={"delivery_type": 3, "delivery_address": "某路1號", "delivery_distance": 2957},
         )),
+        patch.object(NidinClient, "fetch_store_info", new=AsyncMock(return_value={"delivery_info": [
+            {"delivery_type": 3, "order_min_price": 400, "order_min_distance_m": 0},
+            {"delivery_type": 3, "order_min_price": 400, "order_min_distance_m": 1999},
+            {"delivery_type": 3, "order_min_price": 500, "order_min_distance_m": 2499},
+            {"delivery_type": 3, "order_min_price": 600, "order_min_distance_m": 2999},
+        ]})),
     ]
     code, body = _run(capsys, "status", session.session_id, patches=patches)
     assert code == 0, body
-    assert (body["pickup"], body["has_delivery_address"], body["distance_m"]) == ("delivery", True, 5049)
+    assert (body["pickup"], body["has_delivery_address"], body["distance_m"]) == ("delivery", True, 2957)
+    assert body["delivery_minimum"] == 600
+    stored = cart_store.get_session(session.session_id)
+    assert (stored.delivery_minimum, stored.delivery_description) == (600, "依這團的外送距離，最低滿600外送")
     assert "某路" not in json.dumps(body)
 
 

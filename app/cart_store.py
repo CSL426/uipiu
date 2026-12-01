@@ -351,6 +351,14 @@ class CartStore:
                 (nidin_order_id, session_id),
             )
 
+    def set_delivery_minimum(self, session_id: str, delivery_minimum: int) -> None:
+        """依這團外送距離算出的門檻。店家原本的說明寫的是最低一級，一起換掉才不會前後矛盾。"""
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE sessions SET delivery_minimum=?, delivery_description=? WHERE session_id=?",
+                (delivery_minimum, f"依這團的外送距離，最低滿{delivery_minimum}外送", session_id),
+            )
+
     def sessions_by_nidin_order(self, owner_id: str) -> dict[str, str]:
         """{Nidin 團長單號: 本站 session_id}，只看這位主揪自己的團。"""
         with self._connect() as conn:

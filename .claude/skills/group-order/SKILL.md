@@ -18,7 +18,7 @@ docker compose exec -T nidin-menu-parser python -m app.cli <指令>
 | `groups` | 本站的團（`group_id` 從這裡來） | 否 |
 | `find-stores <品牌> [--sort distance\|rating]` | Nidin 分店：距離、評分、可否接單 | 否 |
 | `disabled <store_id>` | Nidin 分店今天停賣什麼 | 否 |
-| `status <group_id>` | 平台上還開著嗎、取餐方式、有沒有設地址 | 否 |
+| `status <group_id>` | 平台上還開著嗎、取餐方式、有沒有設地址；距離分級的店會回 `delivery_minimum` | 只更新本站門檻 |
 | `menu <group_id> [--search 關鍵字]` | 品項與規格 | 否 |
 | `orders <group_id>` | 同步後列出誰點了什麼、金額 | 只更新本站 |
 | `open <store_id>` | 用主揪帳號在 Nidin 開新團並加進本站 | **是** |
@@ -66,6 +66,7 @@ docker compose exec -T nidin-menu-parser python -m app.cli <指令>
 - `delivery_fee: 0` 不等於免運，**自取**也是 0。先看 `status` 的 `pickup`。
 - 直線距離和手機選店時的預估都比實際路線短（實例：2.5 km 的預估，Ocard 實算 5.18 km）。
 - 店員口頭說的門檻不一定等於系統算法，以結帳頁為準。
+- 有些 Nidin 店的外送門檻照距離分級（例：得正 2 km 內 $400、2.5～3 km $600）。`groups` 的門檻是店家最低一級，要用 `status` 回的 `delivery_minimum`（它會照這團的外送距離重算並寫回本站）。`open` 開的團已經算好；`import` 進來、沒有團長單號的團算不了，以 Nidin 結帳頁為準。
 
 Ocard 回傳的東西全部是當下狀態：團員可能隨時改單，比較兩次結果前不要推論誰新增了什麼。
 

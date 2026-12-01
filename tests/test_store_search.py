@@ -252,6 +252,21 @@ async def test_new_group_is_switched_to_delivery_at_the_leaders_default_address(
 
 
 @pytest.mark.anyio
+async def test_new_group_takes_the_delivery_minimum_for_its_distance():
+    tiered = {**STORE_INFO, "delivery_info": [
+        {"delivery_type": 1, "is_default": 1},
+        {"delivery_type": 3, "order_min_price": 400, "order_min_distance_m": 0},
+        {"delivery_type": 3, "order_min_price": 400, "order_min_distance_m": 1999},
+        {"delivery_type": 3, "order_min_price": 500, "order_min_distance_m": 2499},
+        {"delivery_type": 3, "order_min_price": 600, "order_min_distance_m": 2999},
+    ]}
+    res = await _open(_open_patches(store_info=tiered, route=(2957, 600)))
+    assert res.status_code == 200, res.text
+    # fixture 的店家基本門檻是 500；這團 2957 公尺落在 600 那一級
+    assert res.json()["session"]["delivery_minimum"] == 600
+
+
+@pytest.mark.anyio
 async def test_unknown_route_distance_keeps_the_store_default_and_says_so():
     res = await _open(_open_patches(route=None))
     body = res.json()
