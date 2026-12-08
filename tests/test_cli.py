@@ -203,3 +203,10 @@ def test_agents_file_points_new_sessions_at_the_skill():
     agents = (Path(__file__).resolve().parent.parent / "AGENTS.md").read_text()
     assert ".claude/skills/group-order/SKILL.md" in agents
     assert "python -m app.cli" in agents
+
+
+def test_new_group_ids_never_start_with_a_dash():
+    from app import cart_store
+
+    with patch.object(cart_store, "token_urlsafe", side_effect=["-AbCdEfG", "-xyz1234", "AbCdEfGh"]):
+        assert cart_store._new_session_id() == "AbCdEfGh"

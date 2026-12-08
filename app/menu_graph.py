@@ -424,6 +424,10 @@ class MenuGraph:
         for item in self.items:
             score = 0
             clean_name = _clean_item_name(item.name).lower()
+            # 品名整個出現在點單裡就一定要留下；只靠逐字計分的話，短品名（紅茶）
+            # 會被字數多、碰巧共用很多字的長品名（紅茶鮮奶、焙烏龍奶茶）擠出名單
+            if clean_name and clean_name in user_text.lower():
+                score += 100 + len(clean_name)
             for token in clean_name:
                 if token in user_text:
                     score += 1

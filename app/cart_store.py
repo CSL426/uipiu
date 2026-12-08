@@ -129,6 +129,14 @@ def _resolve_official_selections(
     return resolved
 
 
+def _new_session_id() -> str:
+    """團號會被打在 CLI 參數裡；以 - 開頭會被 argparse 當成選項，整個團就操作不了。"""
+    while True:
+        session_id = token_urlsafe(6)
+        if not session_id.startswith("-"):
+            return session_id
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -473,7 +481,7 @@ class CartStore:
                 row = conn.execute("SELECT * FROM sessions WHERE session_id=?", (existing["session_id"],)).fetchone()
                 return self._row_to_summary(row)
 
-            session_id = token_urlsafe(6)
+            session_id = _new_session_id()
             store_name = menu.store_name or (delivery_summary.store_name if delivery_summary else "")
             conn.execute(
                 """INSERT INTO sessions
