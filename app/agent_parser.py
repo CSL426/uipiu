@@ -11,6 +11,7 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, Field
 
+from app.llm_anthropic import run_anthropic
 from app.models import NormalizedMenu
 
 logger = logging.getLogger(__name__)
@@ -232,6 +233,9 @@ class AgentParser:
         if self.use_agy and agy_path:
             return await self._run_agy(agy_path, prompt)
 
+        if os.getenv("ANTHROPIC_API_KEY"):
+            return await run_anthropic(prompt, self.timeout_seconds)
+
         base_url = os.getenv("LLM_BASE_URL")
         api_key = os.getenv("LLM_API_KEY")
         if base_url and api_key:
@@ -242,7 +246,8 @@ class AgentParser:
             return await self._run_genai_sdk(gemini_key, prompt)
 
         raise RuntimeError(
-            "No LLM backend available. Set LLM_BASE_URL/LLM_API_KEY or GEMINI_API_KEY, or put `agy` in PATH."
+            "No LLM backend available. Set ANTHROPIC_API_KEY, LLM_BASE_URL/LLM_API_KEY or GEMINI_API_KEY,"
+            " or put `agy` in PATH."
         )
 
     async def _run_agy(self, agy_path: str, prompt: str) -> str:

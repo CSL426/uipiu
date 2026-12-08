@@ -19,6 +19,9 @@ services:
         condition: service_completed_successfully
     environment:
       NIDIN_MENU_API_BASE_URL: ${NIDIN_MENU_API_BASE_URL:-https://loctw-service-api.nidin.shop/shopper/v2}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      ANTHROPIC_WORKSPACE_ID: ${ANTHROPIC_WORKSPACE_ID:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}

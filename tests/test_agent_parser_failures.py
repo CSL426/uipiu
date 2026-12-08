@@ -15,6 +15,14 @@ from app.nidin import normalize_menu_from_api
 from tests.fixtures import RAW_GROUP_MENU
 
 
+@pytest.fixture(autouse=True)
+def _no_claude_key(monkeypatch):
+    # 部署環境可能設了 ANTHROPIC_API_KEY；這裡的測試各自決定要走哪個 backend
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+    monkeypatch.delenv("ANTHROPIC_WORKSPACE_ID", raising=False)
+
+
 @pytest.fixture
 def menu():
     return normalize_menu_from_api(RAW_GROUP_MENU, "1717")
@@ -282,3 +290,105 @@ async def test_endpoint_takes_priority_over_gemini(monkeypatch):
         assert await parser._run_llm("prompt") == "a"
     endpoint.assert_awaited_once()
     gemini.assert_not_awaited()
+
+
+class _FakeClaude:
+    """代替 anthropic.AsyncAnthropic，記下收到的參數，回傳指定的 response。"""
+
+    def __init__(self, response):
+        self.calls: list[dict] = []
+        self.init_kwargs: dict = {}
+        self._response = response
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    def __call__(self, **kwargs):
+        self.init_kwargs = kwargs
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def _create(self, **kwargs):
+        self.calls.append(kwargs)
+        return self._response
+
+
+def _claude_response(text: str, stop_reason: str = "end_turn"):
+    return SimpleNamespace(
+        stop_reason=stop_reason,
+        content=[
+            SimpleNamespace(type="thinking", thinking=""),
+            SimpleNamespace(type="text", text=text),
+        ],
+    )
+
+
+@pytest.mark.asyncio
+async def test_claude_takes_priority_when_its_key_is_set(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-key")
+    monkeypatch.setenv("LLM_BASE_URL", "https://llm.example/v1")
+    monkeypatch.setenv("LLM_API_KEY", "endpoint-key")
+    parser = AgentParser()
+    with (
+        patch("app.agent_parser.shutil.which", return_value=None),
+        patch("app.agent_parser.run_anthropic", AsyncMock(return_value="a")) as claude,
+        patch.object(parser, "_run_openai_compatible", AsyncMock(return_value="b")) as endpoint,
+    ):
+        assert await parser._run_llm("prompt") == "a"
+    claude.assert_awaited_once_with("prompt", parser.timeout_seconds)
+    endpoint.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_claude_request_uses_low_effort_and_server_fallback():
+    from app import llm_anthropic
+
+    fake = _FakeClaude(_claude_response('{"action":"reply"}'))
+    with patch.object(llm_anthropic.anthropic, "AsyncAnthropic", fake):
+        assert await llm_anthropic.run_anthropic("prompt", 30.0) == '{"action":"reply"}'
+    call = fake.calls[0]
+    assert call["model"] == "claude-opus-5-5"
+    assert call["output_config"] == {"effort": "low"}
+    assert call["messages"] == [{"role": "user", "content": "prompt"}]
+    assert (call["fallbacks"], call["betas"]) == ("default", ["server-side-fallback-2026-07-01"])
+    assert fake.init_kwargs == {"timeout": 30.0, "max_retries": 1, "default_headers": None}
+
+
+@pytest.mark.asyncio
+async def test_claude_haiku_is_sent_without_server_fallback(monkeypatch):
+    from app import llm_anthropic
+
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-haiku-5-5")
+    fake = _FakeClaude(_claude_response("{}"))
+    with patch.object(llm_anthropic.anthropic, "AsyncAnthropic", fake):
+        await llm_anthropic.run_anthropic("prompt", 30.0)
+    assert fake.calls[0]["model"] == "claude-haiku-5-5"
+    assert "fallbacks" not in fake.calls[0] and "betas" not in fake.calls[0]
+
+
+@pytest.mark.asyncio
+async def test_claude_refusal_becomes_a_safe_reply(menu, monkeypatch):
+    from app import llm_anthropic
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-key")
+    fake = _FakeClaude(_claude_response("", stop_reason="refusal"))
+    with (
+        patch("app.agent_parser.shutil.which", return_value=None),
+        patch.object(llm_anthropic.anthropic, "AsyncAnthropic", fake),
+    ):
+        result = await AgentParser(enable_fast_graph=False).parse("推薦飲料", menu)
+    assert_safe_reply(result)
+
+
+@pytest.mark.asyncio
+async def test_claude_sends_the_workspace_header_when_configured(monkeypatch):
+    from app import llm_anthropic
+
+    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", "wrkspc_test")
+    fake = _FakeClaude(_claude_response("{}"))
+    with patch.object(llm_anthropic.anthropic, "AsyncAnthropic", fake):
+        await llm_anthropic.run_anthropic("prompt", 30.0)
+    assert fake.init_kwargs["default_headers"] == {"anthropic-workspace-id": "wrkspc_test"}
