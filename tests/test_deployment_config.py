@@ -138,3 +138,19 @@ def test_nginx_overwrites_x_forwarded_for_so_clients_cannot_spoof_their_ip():
     """後端用來源 IP 做登入與送單限流；nginx 若附加用戶端自帶的 X-Forwarded-For，任何人都能偽造 IP 繞過。"""
     assert "proxy_add_x_forwarded_for" not in NGINX_CONF
     assert "X-Forwarded-For $remote_addr;" in NGINX_CONF
+
+
+def _nginx_location(path: str) -> str:
+    match = re.search(rf"^    location {re.escape(path)} \{{\n(.*?)^    \}}", NGINX_CONF, re.M | re.S)
+    assert match, f"nginx.conf 沒有 location {path}"
+    return "\n".join(line for line in match[1].splitlines() if not line.lstrip().startswith("#"))
+
+
+def test_nginx_revalidates_the_page_and_caches_only_existing_hashed_assets():
+    """沒送 Cache-Control 時瀏覽器自己猜快取多久，更新後有人好幾天都看到舊版。
+    不存在的 hash 檔若退回 index.html 或加 always，錯的內容會被快取一年。"""
+    assert 'add_header Cache-Control "no-cache";' in _nginx_location("/")
+    assets = _nginx_location("/assets/")
+    assert 'add_header Cache-Control "public, max-age=31536000, immutable";' in assets
+    assert "try_files $uri =404;" in assets
+    assert "always" not in assets
