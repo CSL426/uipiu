@@ -199,3 +199,9 @@ docker compose exec -T -w /tmp/nidin-tests -e PYTHONPATH=/app nidin-menu-parser 
 * 憑證取得問題整理：[docs/specs/2026-09-21-nidin-credential-acquisition.md](docs/specs/2026-09-21-nidin-credential-acquisition.md)
 * 原始開發計劃：[docs/plans/2026-03-09-nidin-menu-parser.md](docs/plans/2026-03-09-nidin-menu-parser.md)
 * 部署、憑證與可靠性待辦（Draft）：[docs/plans/2026-09-17-deployment-readiness.md](docs/plans/2026-09-17-deployment-readiness.md)
+
+---
+
+## 授權
+
+以 [MIT 授權](LICENSE) 釋出。本專案不是你訂（Nidin）或 Ocard 的官方產品，使用時請自行遵守平台的服務條款。
